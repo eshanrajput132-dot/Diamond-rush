@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090d1c">
+<title>Diamond Rush Admin</title>
+<style>
+:root{--bg:#090d1c;--panel:#151c30;--line:#293550;--purple:#8b5cf6;--blue:#238bff;--muted:#aab5ce}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at top right,#1b2450 0,#090d1c 45%);color:#fff;font-family:Arial,sans-serif;padding-bottom:35px}
+header{padding:17px;background:#10172a;border-bottom:1px solid var(--line);font-weight:900;font-size:20px;position:sticky;top:0}
+header span{color:#62a8ff}.wrap{max-width:760px;margin:auto;padding:15px}.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;margin:14px 0}
+h2{font-size:19px;margin:0 0 14px}label{display:block;color:#c5cee3;font-size:13px;margin:12px 0 6px}
+input,textarea{width:100%;padding:13px;border-radius:10px;border:1px solid #3a4868;background:#0c1427;color:white;font:inherit}
+textarea{min-height:72px;resize:vertical}.btn{border:0;border-radius:10px;padding:12px 15px;background:linear-gradient(110deg,var(--purple),var(--blue));color:#fff;font-weight:bold;font:inherit;cursor:pointer}
+.btn.secondary{background:#293550}.btn.danger{background:#9f344d}.btn:disabled{opacity:.55}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.small{font-size:12px;color:var(--muted);line-height:1.5}.status{padding:10px;border-radius:9px;background:#202a43;color:#dbe7ff;margin-top:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.game{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px;margin:10px 0;background:#101a30}
+.game img{width:64px;height:64px;border-radius:10px;object-fit:cover;background:#27324a}.game .info{min-width:0;flex:1}.game b{display:block;overflow-wrap:anywhere}.game p{margin:5px 0}.game .actions{margin:7px 0 0}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<header>DIAMOND <span>RUSH</span> · ADMIN</header>
+<main class="wrap">
+<section id="loginCard" class="card">
+<h2>Admin Login</h2>
+<p class="small">Sign in with the Google account assigned as the admin account.</p>
+<button class="btn" id="loginBtn">Continue with Google</button>
+<div id="loginMsg" class="status">Please sign in.</div>
+</section>
+<section id="panel" class="hidden">
+<div class="card">
+<h2 id="formTitle">Add a Game</h2>
+<input type="hidden" id="gameId">
+<label>Game name</label><input id="gameName" maxlength="60" placeholder="e.g. Free Fire MAX">
+<label>Short description</label><textarea id="gameDescription" maxlength="180" placeholder="Write a short description"></textarea>
+<label>Game logo / image URL</label><input id="gameImage" type="url" placeholder="https://example.com/game-logo.jpg">
+<label>Play / Download link</label><input id="gameUrl" type="url" placeholder="https://...">
+<p class="small">Use a public HTTPS image URL and a trusted game link.</p>
+<div class="actions"><button class="btn" id="saveBtn">Save Game</button><button class="btn secondary" id="resetBtn">Clear</button></div>
+<div id="formMsg" class="status">Games are saved in the publicGames database.</div>
+</div>
+<div class="card"><h2>Games List</h2><div id="gamesList" class="small">Loading games...</div></div>
+<div class="card"><button class="btn secondary" id="logoutBtn">Logout</button></div>
+</section>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+const firebaseConfig={
+ apiKey:"AIzaSyDc2vugUerQYGxKPh98oho0cK5rWddJKPs",
+ authDomain:"diamond-rush-35ca2.firebaseapp.com",
+ databaseURL:"https://diamond-rush-35ca2-default-rtdb.firebaseio.com",
+ projectId:"diamond-rush-35ca2",
+ storageBucket:"diamond-rush-35ca2.firebasestorage.app",
+ messagingSenderId:"177480976918",
+ appId:"1:177480976918:web:8ecb099a9a202691850337"
+};
+firebase.initializeApp(firebaseConfig);
+const auth=firebase.auth(),db=firebase.database();
+const ADMIN_UID="mX4bpt3XsiQON9VhBQ9ItaVLdyj1";
+const $=id=>document.getElementById(id);
+let gamesRef=null,editingKey=null;
+function message(id,t){$(id).textContent=t}
+function safeUrl(value){
+ try{return new URL(value).protocol==="https:"}catch(e){return false}
+}
+$("loginBtn").onclick=async()=>{
+ $("loginBtn").disabled=true;
+ message("loginMsg","Google sign-in is opening. Choose your admin Gmail account...");
+ try{
+  const provider=new firebase.auth.GoogleAuthProvider();
+  await auth.signInWithRedirect(provider);
+ }catch(e){
+  message("loginMsg","Login error: "+e.code+" — "+e.message);
+  $("loginBtn").disabled=false;
+ }
+};
+// Read the result after Google sends the browser back to this page.
+auth.getRedirectResult().then(result=>{
+ if(result && result.user) message("loginMsg","Google sign-in completed. Checking admin access...");
+}).catch(e=>{
+ message("loginMsg","Google sign-in error: "+e.code+" — "+e.message);
+ $("loginBtn").disabled=false;
+});
+auth.onAuthStateChanged(user=>{
+ if(!user){
+  $("panel").classList.add("hidden");
+  $("loginCard").classList.remove("hidden");
+  $("loginBtn").disabled=false;
+  return;
+ }
+ if(user.uid!==ADMIN_UID){
+  message("loginMsg","Access denied. This Gmail is signed in, but its Firebase UID is not the configured admin UID.");
+  auth.signOut();
+  return;
+ }
+ $("loginCard").classList.add("hidden");
+ $("panel").classList.remove("hidden");
+ if(gamesRef)gamesRef.off();
+ gamesRef=db.ref("publicGames");
+ gamesRef.on("value",snap=>renderGames(snap.val()||{}),err=>message("gamesList","Could not read games: "+err.message));
+});
+function clearForm(){
+ editingKey=null;$("gameId").value="";$("gameName").value="";$("gameDescription").value="";
+ $("gameImage").value="";$("gameUrl").value="";$("formTitle").textContent="Add a Game";
+ $("saveBtn").textContent="Save Game";message("formMsg","Enter game details and save.");
+}
+$("resetBtn").onclick=clearForm;
+$("saveBtn").onclick=async()=>{
+ const name=$("gameName").value.trim(),description=$("gameDescription").value.trim();
+ const image=$("gameImage").value.trim(),url=$("gameUrl").value.trim();
+ if(!name||!description||!url){message("formMsg","Please enter game name, description and link.");return}
+ if(!safeUrl(url)){message("formMsg","Game link must be a valid HTTPS URL.");return}
+ if(image&&!safeUrl(image)){message("formMsg","Image URL must be a valid HTTPS URL.");return}
+ $("saveBtn").disabled=true;
+ try{
+  const key=editingKey||db.ref("publicGames").push().key;
+  await db.ref("publicGames/"+key).set({name,description,imageUrl:image,url,enabled:true,updatedAt:Date.now()});
+  message("formMsg","Game saved successfully.");clearForm();
+ }catch(e){message("formMsg","Save failed: "+e.message)}
+ finally{$("saveBtn").disabled=false}
+};
+function renderGames(data){
+ const list=$("gamesList");list.innerHTML="";
+ const entries=Object.entries(data);
+ if(!entries.length){list.textContent="No games added yet.";return}
+ entries.forEach(([key,g])=>{
+  const row=document.createElement("div");row.className="game";
+  const img=document.createElement("img");img.alt="Game logo";
+  if(g.imageUrl)img.src=g.imageUrl;else img.alt="No image";
+  img.onerror=()=>{img.removeAttribute("src");img.alt="No image"};
+  const info=document.createElement("div");info.className="info";
+  const title=document.createElement("b");title.textContent=g.name||"Unnamed game";
+  const desc=document.createElement("p");desc.className="small";desc.textContent=g.description||"";
+  const state=document.createElement("p");state.className="small";state.textContent=g.enabled===false?"Disabled":"Enabled";
+  const actions=document.createElement("div");actions.className="actions";
+  const edit=document.createElement("button");edit.className="btn secondary";edit.textContent="Edit";
+  edit.onclick=()=>{
+   editingKey=key;$("gameId").value=key;$("gameName").value=g.name||"";
+   $("gameDescription").value=g.description||"";$("gameImage").value=g.imageUrl||"";
+   $("gameUrl").value=g.url||"";$("formTitle").textContent="Edit Game";
+   $("saveBtn").textContent="Update Game";window.scrollTo({top:0,behavior:"smooth"});
+  };
+  const toggle=document.createElement("button");toggle.className="btn secondary";
+  toggle.textContent=g.enabled===false?"Enable":"Disable";
+  toggle.onclick=async()=>{try{await db.ref("publicGames/"+key+"/enabled").set(g.enabled===false)}catch(e){alert(e.message)}};
+  const del=document.createElement("button");del.className="btn danger";del.textContent="Delete";
+  del.onclick=async()=>{if(confirm("Delete this game?")){try{await db.ref("publicGames/"+key).remove()}catch(e){alert(e.message)}}};
+  actions.append(edit,toggle,del);info.append(title,desc,state,actions);row.append(img,info);list.append(row);
+ });
+}
+$("logoutBtn").onclick=()=>auth.signOut();
+</script>
+</body>
+</html>
